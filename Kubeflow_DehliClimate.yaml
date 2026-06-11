@@ -1,0 +1,463 @@
+# PIPELINE DEFINITION
+# Name: time-series-training
+# Description: A pipeline for loading, training, and evaluating models on the time series dataset
+components:
+  comp-evaluate-model:
+    executorLabel: exec-evaluate-model
+    inputDefinitions:
+      artifacts:
+        data_set:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-load-data:
+    executorLabel: exec-load-data
+    outputDefinitions:
+      artifacts:
+        data_set:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        num_features:
+          parameterType: NUMBER_INTEGER
+  comp-model-hyper:
+    executorLabel: exec-model-hyper
+    outputDefinitions:
+      parameters:
+        epoc_no:
+          parameterType: NUMBER_INTEGER
+        learn_rt:
+          parameterType: NUMBER_DOUBLE
+  comp-model-serv:
+    executorLabel: exec-model-serv
+    inputDefinitions:
+      artifacts:
+        model_input:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      artifacts:
+        data_set:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        epoch_no:
+          parameterType: NUMBER_INTEGER
+        lr_rate:
+          parameterType: NUMBER_DOUBLE
+        num_features:
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model_output:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-evaluate-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.8.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate_model(\n    data_set: Input[Dataset],\n    model: Input[Model]\n\
+          ):\n    import numpy as np\n    import pandas as pd\n    import tensorflow\
+          \ as tf\n    from sklearn.metrics import mean_squared_error\n\n\n    print(\"\
+          loading the dataset\")\n    data_path = data_set.path+'/time_series.npz'\n\
+          \    data = np.load(data_path)\n    X_test, y_test = data['X_test'], data['y_test']\n\
+          \    X_train, y_train = data['X_test'], data['y_test']\n\n\n\n    print(\"\
+          loading the model\")\n    loaded_model = tf.keras.models.load_model(model.path+\"\
+          /time_model.h5\")\n\n    print(\"Predicting the Model\")    \n    y_pred\
+          \ = loaded_model.predict(X_test)\n\n    test_rmse = np.sqrt(mean_squared_error(y_test,\
+          \ y_pred))\n\n    print(f\"Test RMSE: {test_rmse}\")\n\n"
+        image: deshpandeatwork/my-library:0.0.1
+    exec-load-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - load_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.8.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef load_data(\n    data_set: Output[Dataset],\n    num_features:\
+          \ OutputPath(int)\n\n):\n    import numpy as np\n    import pandas as pd\n\
+          \    from sklearn.preprocessing import MinMaxScaler\n    from sklearn.model_selection\
+          \ import train_test_split\n    # from sklearn.preprocessing import StandardScaler\n\
+          \    import os\n\n    os.makedirs(data_set.path, exist_ok=True)\n\n    train_data\
+          \ = pd.read_csv(\"https://raw.githubusercontent.com/pik1989/FBProphet/main/DailyDelhiClimateTrain.csv\"\
+          )\n    test_data = pd.read_csv(\"https://raw.githubusercontent.com/pik1989/FBProphet/main/DailyDelhiClimateTest.csv\"\
+          )\n\n    # Convert 'date' column to datetime and set it as the index\n \
+          \   train_data['date'] = pd.to_datetime(train_data['date'])\n    test_data['date']\
+          \ = pd.to_datetime(test_data['date'])\n\n    train_data.set_index('date',\
+          \ inplace=True)\n    test_data.set_index('date', inplace=True)\n\n    #\
+          \ Adding rolling statistics to the dataset\n    train_data['temp_ma7'] =\
+          \ train_data['meantemp'].rolling(window=7).mean()\n    train_data['temp_ma30']\
+          \ = train_data['meantemp'].rolling(window=30).mean()\n    train_data['humidity_ma7']\
+          \ = train_data['humidity'].rolling(window=7).mean()\n    train_data['humidity_ma30']\
+          \ = train_data['humidity'].rolling(window=30).mean()\n\n    test_data['temp_ma7']\
+          \ = test_data['meantemp'].rolling(window=7).mean()\n    test_data['temp_ma30']\
+          \ = test_data['meantemp'].rolling(window=30).mean()\n    test_data['humidity_ma7']\
+          \ = test_data['humidity'].rolling(window=7).mean()\n    test_data['humidity_ma30']\
+          \ = test_data['humidity'].rolling(window=30).mean()\n\n    # Drop rows with\
+          \ NaN values (due to rolling windows)\n    train_data.dropna(inplace=True)\n\
+          \    test_data.dropna(inplace=True)\n\n    # Convert dataframes to numpy\
+          \ arrays before scaling\n    train_data = train_data.to_numpy()\n    test_data\
+          \ = test_data.to_numpy()\n\n    # Scale the features\n    scaler = MinMaxScaler(feature_range=(0,\
+          \ 1))\n    scaled_train_data = scaler.fit_transform(train_data)\n    scaled_test_data\
+          \ = scaler.transform(test_data)\n\n    # Re-create the dataset with the\
+          \ new features\n    def create_dataset_multifeature(data, time_step=1):\n\
+          \        X, Y = [], []\n        for i in range(len(data) - time_step - 1):\n\
+          \            X.append(data[i:(i + time_step), :])  # Select all features\n\
+          \            Y.append(data[i + time_step, 0])  # Assuming the target is\
+          \ the first column (meantemp)\n        return np.array(X), np.array(Y)\n\
+          \n    time_step = 60\n    X_train, Y_train = create_dataset_multifeature(scaled_train_data,\
+          \ time_step)\n    X_test, Y_test = create_dataset_multifeature(scaled_test_data,\
+          \ time_step)\n\n    # Reshape input to be [samples, time steps, features]\
+          \ for LSTM\n    num_feature = X_train.shape[2]  # This should match the\
+          \ number of features (columns) in the dataset\n    X_train = X_train.reshape(X_train.shape[0],\
+          \ X_train.shape[1], num_feature)\n    X_test = X_test.reshape(X_test.shape[0],\
+          \ X_test.shape[1], num_feature)\n\n\n    with open(num_features, 'w') as\
+          \ f:\n        f.write(str(num_feature))\n\n    np.savez(data_set.path+'/time_series.npz',\
+          \ X_train=X_train, y_train=Y_train, X_test=X_test, y_test=Y_test)\n\n"
+        image: deshpandeatwork/my-library:0.0.1
+    exec-model-hyper:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - model_hyper
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.8.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'kubeflow-katib==0.17.0'\
+          \ 'pandas' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef model_hyper(\n    learn_rt: OutputPath(float),\n    epoc_no:\
+          \ OutputPath(int)\n):\n    import kubeflow.katib as katib\n    import time\n\
+          \    import pandas as pd\n    import numpy as np\n    import tensorflow\
+          \ as tf\n    from sklearn.preprocessing import MinMaxScaler\n    from sklearn.metrics\
+          \ import mean_squared_error\n    from tensorflow.keras.models import Sequential\n\
+          \    from tensorflow.keras.layers import Dense, LSTM\n\n    print(\"Model\
+          \ training...\")\n\n    parameters = {\n        \"lr\":katib.search.double(min=0.1,\
+          \ max=0.2),\n        \"epochs\":katib.search.int(min=3, max=5)\n    }\n\n\
+          \n\n    def model_training(parameters):\n        import pandas as pd\n \
+          \       import numpy as np\n        import tensorflow as tf\n        from\
+          \ sklearn.preprocessing import MinMaxScaler\n        from sklearn.metrics\
+          \ import mean_squared_error\n        from tensorflow.keras.models import\
+          \ Sequential\n        from tensorflow.keras.layers import Dense, LSTM\n\n\
+          \        # data_df = parameters['data_path']\n        learning_rate = float(parameters['lr'])\n\
+          \        epoc = int(parameters['epochs'])\n\n        # Load the datasets\n\
+          \        train_data = pd.read_csv(\"https://raw.githubusercontent.com/pik1989/FBProphet/main/DailyDelhiClimateTrain.csv\"\
+          )\n        test_data = pd.read_csv(\"https://raw.githubusercontent.com/pik1989/FBProphet/main/DailyDelhiClimateTest.csv\"\
+          )\n\n        # Convert 'date' column to datetime and set it as the index\n\
+          \        train_data['date'] = pd.to_datetime(train_data['date'])\n     \
+          \   test_data['date'] = pd.to_datetime(test_data['date'])\n\n        train_data.set_index('date',\
+          \ inplace=True)\n        test_data.set_index('date', inplace=True)\n\n \
+          \       # Adding rolling statistics to the dataset\n        train_data['temp_ma7']\
+          \ = train_data['meantemp'].rolling(window=7).mean()\n        train_data['temp_ma30']\
+          \ = train_data['meantemp'].rolling(window=30).mean()\n        train_data['humidity_ma7']\
+          \ = train_data['humidity'].rolling(window=7).mean()\n        train_data['humidity_ma30']\
+          \ = train_data['humidity'].rolling(window=30).mean()\n\n        test_data['temp_ma7']\
+          \ = test_data['meantemp'].rolling(window=7).mean()\n        test_data['temp_ma30']\
+          \ = test_data['meantemp'].rolling(window=30).mean()\n        test_data['humidity_ma7']\
+          \ = test_data['humidity'].rolling(window=7).mean()\n        test_data['humidity_ma30']\
+          \ = test_data['humidity'].rolling(window=30).mean()\n\n        # Drop rows\
+          \ with NaN values (due to rolling windows)\n        train_data.dropna(inplace=True)\n\
+          \        test_data.dropna(inplace=True)\n\n        # Convert dataframes\
+          \ to numpy arrays before scaling\n        train_data = train_data.to_numpy()\n\
+          \        test_data = test_data.to_numpy()\n\n        # Scale the features\n\
+          \        scaler = MinMaxScaler(feature_range=(0, 1))\n        scaled_train_data\
+          \ = scaler.fit_transform(train_data)\n        scaled_test_data = scaler.transform(test_data)\n\
+          \n        # Re-create the dataset with the new features\n        def create_dataset_multifeature(data,\
+          \ time_step=1):\n            X, Y = [], []\n            for i in range(len(data)\
+          \ - time_step - 1):\n                X.append(data[i:(i + time_step), :])\
+          \  # Select all features\n                Y.append(data[i + time_step, 0])\
+          \  # Assuming the target is the first column (meantemp)\n            return\
+          \ np.array(X), np.array(Y)\n\n        time_step = 60\n        X_train, Y_train\
+          \ = create_dataset_multifeature(scaled_train_data, time_step)\n        X_test,\
+          \ Y_test = create_dataset_multifeature(scaled_test_data, time_step)\n\n\
+          \        # Reshape input to be [samples, time steps, features] for LSTM\n\
+          \        num_features = X_train.shape[2]  # This should match the number\
+          \ of features (columns) in the dataset\n        X_train = X_train.reshape(X_train.shape[0],\
+          \ X_train.shape[1], num_features)\n        X_test = X_test.reshape(X_test.shape[0],\
+          \ X_test.shape[1], num_features)\n\n        # Define the LSTM model with\
+          \ modified hyperparameters\n        model = Sequential()\n        model.add(LSTM(units=100,\
+          \ return_sequences=True, input_shape=(time_step, num_features)))\n     \
+          \   model.add(LSTM(units=100, return_sequences=False))\n        model.add(Dense(units=50))\n\
+          \        model.add(Dense(units=1))\n\n        # Compile the model with a\
+          \ modified learning rate\n        model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=learning_rate),\
+          \ loss='mean_squared_error', metrics=['mean_squared_error'])\n\n       \
+          \ history_mlp = model.fit(X_train, Y_train, batch_size=32, epochs=epoc,validation_split=0.2)\n\
+          \n\n\n\n\n        val_mse = history_mlp.history['val_mean_squared_error']\n\
+          \        # for ep in range(len(val_precision)):\n        print(f\"mse={val_mse[-1]}\"\
+          )\n\n\n    katib_client = katib.KatibClient(namespace=\"kubeflow-user-example-com\"\
+          )\n    name = \"time-series-experiment-1\"\n    katib_client.tune(\n   \
+          \     name=name,\n        objective=model_training,\n        parameters=parameters,\n\
+          \        objective_metric_name=\"mse\",\n        max_trial_count=4,\n  \
+          \      resources_per_trial={\"cpu\": \"2\"},\n        base_image='deshpandeatwork/my-library:0.0.1'\n\
+          \    )\n\n\n\n    status = katib_client.is_experiment_succeeded(\"time-series-experiment-1\"\
+          )\n    print(f\"Katib Experiment is Succeeded: {status}\\n\")\n    while\
+          \ not status:\n        status = katib_client.is_experiment_succeeded(\"\
+          time-series-experiment-1\")\n        print(f\"Katib Experiment is Succeeded:\
+          \ {status}\\n\")\n        if not status:\n            print(\"Waiting for\
+          \ Katib Experiment to complete...\")\n            time.sleep(60)  # Wait\
+          \ for 60 seconds before checking again\n\n    best_hps = katib_client.get_optimal_hyperparameters(\"\
+          time-series-experiment-1\")\n\n    if best_hps is not None:\n        print(\"\
+          Current Optimal Trial\\n\")\n        print(best_hps)\n\n        # Save the\
+          \ best hyperparameters to the output file\n        for hp in best_hps.parameter_assignments:\n\
+          \            if hp.name == \"lr\":\n                lr_rate = hp.value\n\
+          \            else:\n                epoch_no = hp.value\n\n    with open(learn_rt,\
+          \ 'w') as f:\n        f.write(lr_rate)\n\n    with open(epoc_no, 'w') as\
+          \ f:\n        f.write(epoch_no)\n\n"
+        image: deshpandeatwork/my-library:0.0.1
+    exec-model-serv:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - model_serv
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.8.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'kserve==0.13.1'\
+          \ 'kubernetes==26.1.0' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef model_serv(\n    model_input: Input[Model]\n):\n    from kubernetes\
+          \ import client \n    from kserve import KServeClient\n    from kserve import\
+          \ constants\n    from kserve import utils\n    from kserve import V1beta1InferenceService\n\
+          \    from kserve import V1beta1InferenceServiceSpec\n    from kserve import\
+          \ V1beta1PredictorSpec\n    from kserve import V1beta1SKLearnSpec\n\n  \
+          \  from datetime import datetime\n    import os\n\n    namespace = \"kubeflow-user-example-com\"\
+          \n    now = datetime.now()\n    v = now.strftime(\"%Y-%m-%d--%H-%M-%S\"\
+          )\n\n\n    name='time-series-data'\n    kserve_version='v1beta1'\n    api_version\
+          \ = constants.KSERVE_GROUP + '/' + kserve_version\n\n    isvc = V1beta1InferenceService(api_version=api_version,\n\
+          \                                kind=constants.KSERVE_KIND,\n         \
+          \                       metadata=client.V1ObjectMeta(\n                \
+          \                    name=name, namespace=namespace, annotations={'sidecar.istio.io/inject':'false'}),\n\
+          \                                spec=V1beta1InferenceServiceSpec(\n   \
+          \                             predictor=V1beta1PredictorSpec(\n        \
+          \                        sklearn=(V1beta1SKLearnSpec(\n                \
+          \                    storage_uri=\"s3://\"+model_input.path))))\n    )\n\
+          \n    KServe = KServeClient()\n    KServe.create(isvc)\n\n"
+        image: deshpandeatwork/my-library:0.0.1
+    exec-train-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.8.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(\n    data_set: Input[Dataset],\n    model_output:\
+          \ Output[Model],\n    lr_rate: float,\n    epoch_no: int,\n    num_features:\
+          \ int\n\n):\n    import pandas as pd\n    import numpy as np\n    import\
+          \ tensorflow as tf\n    from sklearn.preprocessing import MinMaxScaler\n\
+          \    from sklearn.metrics import mean_squared_error\n    from tensorflow.keras.models\
+          \ import Sequential\n    from tensorflow.keras.layers import Dense, LSTM\n\
+          \    import os\n\n    os.makedirs(model_output.path, exist_ok=True)   \n\
+          \    print(\"Model training...\")\n\n    parameters = {\n        \"lr\"\
+          :lr_rate,\n        \"epochs\":epoch_no,\n        \"data_path\":data_set.path,\n\
+          \        \"num_feature\":num_features\n    }\n\n    def model_training(parameters):\n\
+          \        import numpy as np\n        # import pandas as pd\n        import\
+          \ tensorflow as tf\n        from tensorflow.keras.models import Sequential\n\
+          \        from tensorflow.keras.layers import Dense, LSTM\n\n\n        num_features\
+          \ = parameters['num_feature']\n        data_path = parameters[\"data_path\"\
+          ]+'/time_series.npz'\n        data = np.load(data_path)\n        X_train,\
+          \ y_train = data['X_train'], data['y_train']\n        time_step = 60\n\n\
+          \        # Define the LSTM model with modified hyperparameters\n       \
+          \ model = Sequential()\n        model.add(LSTM(units=100, return_sequences=True,\
+          \ input_shape=(time_step, num_features)))\n        model.add(LSTM(units=100,\
+          \ return_sequences=False))\n        model.add(Dense(units=50))\n       \
+          \ model.add(Dense(units=1))\n\n        # Compile the model with a modified\
+          \ learning rate\n        model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=parameters['lr']),\
+          \ loss='mean_squared_error')\n\n        # Train the model with a larger\
+          \ batch size and more epochs\n        history_mlp = model.fit(X_train, y_train,\
+          \ batch_size=32, epochs=parameters['epochs'])\n\n        return history_mlp,model\n\
+          \n\n\n    history, model = model_training(parameters=parameters)\n\n\n \
+          \   # Debug statement to check the model path\n    print(f\"Saving model\
+          \ to {model_output.path}\")\n\n\n    # Save the model to the specified output\
+          \ path\n    model.save(model_output.path+'/time_model.h5')\n\n"
+        image: deshpandeatwork/my-library:0.0.1
+pipelineInfo:
+  description: A pipeline for loading, training, and evaluating models on the time
+    series dataset
+  name: time-series-training
+root:
+  dag:
+    tasks:
+      evaluate-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluate-model
+        dependentTasks:
+        - load-data
+        - train-model
+        inputs:
+          artifacts:
+            data_set:
+              taskOutputArtifact:
+                outputArtifactKey: data_set
+                producerTask: load-data
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model_output
+                producerTask: train-model
+        taskInfo:
+          name: evaluate-model
+      load-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-load-data
+        taskInfo:
+          name: load-data
+      model-hyper:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-model-hyper
+        taskInfo:
+          name: model-hyper
+      model-serv:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-model-serv
+        dependentTasks:
+        - train-model
+        inputs:
+          artifacts:
+            model_input:
+              taskOutputArtifact:
+                outputArtifactKey: model_output
+                producerTask: train-model
+        taskInfo:
+          name: model-serv
+      train-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - load-data
+        - model-hyper
+        inputs:
+          artifacts:
+            data_set:
+              taskOutputArtifact:
+                outputArtifactKey: data_set
+                producerTask: load-data
+          parameters:
+            epoch_no:
+              taskOutputParameter:
+                outputParameterKey: epoc_no
+                producerTask: model-hyper
+            lr_rate:
+              taskOutputParameter:
+                outputParameterKey: learn_rt
+                producerTask: model-hyper
+            num_features:
+              taskOutputParameter:
+                outputParameterKey: num_features
+                producerTask: load-data
+        taskInfo:
+          name: train-model
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.8.0
